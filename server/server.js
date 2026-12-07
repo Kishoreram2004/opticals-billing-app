@@ -2,9 +2,10 @@ require('dotenv').config();
 const express = require('express'), cors = require('cors'), mongoose = require('mongoose');
 const jwt = require('jsonwebtoken'), bcrypt = require('bcryptjs');
 const { Customer, Bill, Payment, Settings, User } = require('./models');
+const wa = require('./whatsapp'), fs = require('fs');
 if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET missing in .env');
 
-const app = express(); app.use(cors()); app.use(express.json({ limit: '2mb' }));
+const app = express(); app.use(cors()); app.use(express.json({ limit: '6mb' }));
 const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { status: code });
 const auth = (req, res, next) => {
@@ -152,6 +153,36 @@ app.get('/api/dashboard', wrap(async (req, res) => {
   });
 }));
 
+app.get('/api/whatsapp/status', (req, res) => res.json(wa.status()));
+app.post('/api/whatsapp/connect', wrap(async (req, res) => {
+  try { await wa.start(); } catch (e) { throw bad('Could not start WhatsApp. Run "npm install" in the server folder. ' + e.message, 500); }
+  res.json(wa.status());
+}));
+// ---------- WhatsApp: send bill PDF directly (WhatsApp Business Cloud API) ----------
+app.post('/api/bills/:id/send-whatsapp', wrap(async (req, res) => {
+  const { WHATSAPP_TOKEN: tok, WHATSAPP_PHONE_ID: pid, WHATSAPP_TEMPLATE_NAME: tpl } = process.env;
+  const bill = await Bill.findById(req.params.id).populate('customerId'); if (!bill) throw bad('Not found', 404);
+  if (!req.body.pdfBase64) throw bad('PDF missing');
+  const { balanceAmount } = (await withTotals([bill]))[0];
+  let to = bill.customerId.phoneNumber.replace(/\D/g, ''); if (to.length === 10) to = (process.env.WHATSAPP_DEFAULT_COUNTRY || '91') + to;
+  if (wa.ready()) { await wa.send(to, req.body.pdfBase64, `${bill.systemBillNumber}.pdf`, `Hello ${bill.customerId.customerName}, your bill ${bill.systemBillNumber}. Balance: Rs. ${balanceAmount}`); return res.json({ ok: true, to }); }
+  if (wa.status().status !== 'off') throw bad('WhatsApp is still connecting. Open Settings, scan the QR code, then try again.', 409);
+  if (!tok || !pid) throw bad('WhatsApp is not configured on the server', 503);
+  const base = `https://graph.facebook.com/v20.0/${pid}`, auth = { Authorization: `Bearer ${tok}` }, filename = `${bill.systemBillNumber}.pdf`;
+  const fd = new FormData(); fd.append('messaging_product', 'whatsapp'); fd.append('type', 'application/pdf');
+  fd.append('file', new Blob([Buffer.from(req.body.pdfBase64, 'base64')], { type: 'application/pdf' }), filename);
+  const up = await (await fetch(base + '/media', { method: 'POST', headers: auth, body: fd })).json();
+  if (!up.id) throw bad('WhatsApp upload failed: ' + (up.error?.message || 'unknown error'), 502);
+  const doc = { id: up.id, filename }, caption = `Bill ${bill.systemBillNumber}. Balance: Rs. ${balanceAmount}`;
+  const msg = tpl ? { type: 'template', template: { name: tpl, language: { code: process.env.WHATSAPP_TEMPLATE_LANG || 'en' }, components: [
+      { type: 'header', parameters: [{ type: 'document', document: doc }] },
+      { type: 'body', parameters: [bill.customerId.customerName, bill.systemBillNumber, String(balanceAmount)].map(text => ({ type: 'text', text })) }] } }
+    : { type: 'document', document: { ...doc, caption } };
+  const r = await fetch(base + '/messages', { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ messaging_product: 'whatsapp', to, ...msg }) });
+  const d = await r.json(); if (!r.ok) throw bad('WhatsApp error: ' + (d.error?.message || 'send failed'), 502);
+  res.json({ ok: true, to });
+}));
+
 // ---------- reports ----------
 app.get('/api/reports', wrap(async (req, res) => {
   const { type = 'sales', period = 'daily' } = req.query;
@@ -187,9 +218,12 @@ app.put('/api/settings', wrap(async (req, res) => {
   res.json(await Settings.findOneAndUpdate({ key: 'main' }, { shopName, shopAddress, shopPhone, shopLogo, billNumberPrefix, currency }, { new: true, upsert: true, omitUndefined: true }));
 }));
 
+const dist = require('path').join(__dirname, '../client/dist'); // production: serve the built frontend
+console.log(fs.existsSync(dist) ? 'Serving frontend from ' + dist : 'WARNING: frontend build not found at ' + dist + ' (run: cd client && npm run build)');
+if (fs.existsSync(dist)) { app.use(express.static(dist)); app.get('*', (req, res) => res.sendFile(require('path').join(dist, 'index.html'))); }
 app.use((e, req, res, next) => {
   if (e.code === 11000) return res.status(409).json({ error: 'Duplicate value: ' + Object.keys(e.keyPattern || {}).join(', ') });
   if (e.name === 'ValidationError' || e.name === 'CastError') return res.status(400).json({ error: e.message });
   res.status(e.status || 500).json({ error: e.status ? e.message : 'Server error' });
 });
-mongoose.connect(process.env.MONGO_URI).then(() => app.listen(process.env.PORT || 5000, () => console.log('API running'))).catch(e => { console.error(e); process.exit(1); });
+mongoose.connect(process.env.MONGO_URI).then(() => app.listen(process.env.PORT || 5000, () => { console.log('API running'); if (fs.existsSync('.wwebjs_auth')) wa.start().catch(() => {}); })).catch(e => { console.error(e); process.exit(1); });
