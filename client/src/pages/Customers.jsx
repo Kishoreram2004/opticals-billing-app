@@ -1,0 +1,17 @@
+import { useEffect, useState } from 'react'; import { Link } from 'react-router-dom'; import { api, money, fmtDate } from '../api'; import Rx from '../Rx'; import { useToast } from '../App';
+export default function Customers() {
+  const [q, setQ] = useState(''), [rows, setRows] = useState(null), [sel, setSel] = useState(null), toast = useToast(), [ed, setEd] = useState(null);
+  const load = () => api('/customers?q=' + encodeURIComponent(q)).then(setRows).catch(e => toast(e.message, true));
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [q]);
+  const open = async c => setSel(await api('/customers/' + c._id));
+  const save = async e => { e.preventDefault(); try { await api('/customers/' + ed._id, { method: 'PUT', body: ed }); toast('Customer updated'); setEd(null); load(); if (sel) open(ed); } catch (x) { toast(x.message, true); } };
+  return <div className="grid gap-4 lg:grid-cols-5"><div className="space-y-3 lg:col-span-2"><h1 className="text-2xl font-semibold">Customers</h1><input className="inp" placeholder="Search by name or phone" value={q} onChange={e => setQ(e.target.value)} />
+    <div className="card p-0">{rows === null ? <p className="p-4">Loading…</p> : rows.length === 0 ? <p className="p-4 text-sm text-slate-500">No customers found. Customers are added when you create a bill.</p> : rows.map(c => <button key={c._id} onClick={() => open(c)} className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-sm hover:bg-slate-50 ${sel?.customer._id === c._id ? 'bg-brand-soft' : ''}`}><b>{c.customerName}</b><br /><span className="text-slate-500">{c.phoneNumber} · ID {c._id.slice(-6)}</span></button>)}</div></div>
+    <div className="space-y-3 lg:col-span-3 lg:pt-12">{!sel ? <p className="text-sm text-slate-500">Select a customer to see their bills and prescriptions.</p> : <>
+      <div className="card flex items-center justify-between"><div><b>{sel.customer.customerName}</b><div className="text-sm text-slate-500">{sel.customer.phoneNumber} · ID {sel.customer._id.slice(-6)} · Since {fmtDate(sel.customer.registrationDate)}</div></div><button className="btn2" onClick={() => setEd(sel.customer)}>Edit</button></div>
+      {ed && <form onSubmit={save} className="card grid gap-2 sm:grid-cols-3"><input className="inp" value={ed.customerName} onChange={e => setEd({ ...ed, customerName: e.target.value })} /><input className="inp" value={ed.phoneNumber} onChange={e => setEd({ ...ed, phoneNumber: e.target.value })} /><button className="btn justify-center">Save changes</button></form>}
+      {sel.bills.length === 0 && <p className="text-sm text-slate-500">No bills yet.</p>}
+      {sel.bills.map(b => <div key={b._id} className="card space-y-2"><div className="flex flex-wrap justify-between text-sm"><Link className="font-semibold text-brand underline" to={'/bills/' + b._id}>{b.systemBillNumber}</Link><span>Book: {b.bookBillNumber || '-'} · {fmtDate(b.orderDate)} · {b.paymentStatus}</span></div>
+        <Rx readOnly value={b.prescription} /><div className="text-sm text-slate-600">Frame: {[b.frameDetails?.brand, b.frameDetails?.description].filter(Boolean).join(' ') || '-'} · Lens: {[b.lensDetails?.brand, b.lensDetails?.description].filter(Boolean).join(' ') || '-'}</div>
+        <div className="text-sm">Total {money(b.totalBillAmount)} · Paid {money(b.totalPaid)} · <b>Balance {money(b.balanceAmount)}</b> · Due {fmtDate(b.dueDate)}</div></div>)}</>}</div></div>;
+}
