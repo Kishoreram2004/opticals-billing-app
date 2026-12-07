@@ -1,5 +1,7 @@
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
 export const api = async (path, opts = {}) => {
-  const r = await fetch('/api' + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('token') || '') }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const r = await fetch(API_BASE_URL + '/api' + path, { ...opts, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + (localStorage.getItem('token') || '') }, body: opts.body ? JSON.stringify(opts.body) : undefined });
   const d = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== '/auth/login') { localStorage.removeItem('token'); location.reload(); }
   if (!r.ok) throw new Error(d.error || 'Request failed');
