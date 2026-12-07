@@ -1,5 +1,6 @@
 require('dotenv').config();
 const express = require('express'), cors = require('cors'), mongoose = require('mongoose');
+const path = require('path');
 const jwt = require('jsonwebtoken'), bcrypt = require('bcryptjs');
 const { Customer, Bill, Payment, Settings, User } = require('./models');
 if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET missing in .env');
@@ -186,6 +187,11 @@ app.put('/api/settings', wrap(async (req, res) => {
   const { shopName, shopAddress, shopPhone, shopLogo, billNumberPrefix, currency } = req.body; // sequence is not user-editable
   res.json(await Settings.findOneAndUpdate({ key: 'main' }, { shopName, shopAddress, shopPhone, shopLogo, billNumberPrefix, currency }, { new: true, upsert: true, omitUndefined: true }));
 }));
+
+// ---------- serve the React app ----------
+const clientDist = path.join(__dirname, '../client/dist');
+app.use(express.static(clientDist));
+app.get('*', (req, res, next) => req.path.startsWith('/api/') ? next() : res.sendFile(path.join(clientDist, 'index.html')));
 
 app.use((e, req, res, next) => {
   if (e.code === 11000) return res.status(409).json({ error: 'Duplicate value: ' + Object.keys(e.keyPattern || {}).join(', ') });
