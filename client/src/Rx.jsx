@@ -14,7 +14,7 @@ export default function Rx({ value, onChange, readOnly }) {
       </thead>
       <tbody>
         <tr>{main.map(([e, f], i) => <td key={i} className={cell}><Inp ro={readOnly} v={value[e]?.[f]} set={x => set(c => { c[e][f] = x; })} /></td>)}</tr>
-        {['row1', 'row2'].map(r => <tr key={r}>{keys.map(k => <td key={k} className={cell}><Inp ro={readOnly} v={value.additionalRows?.[r]?.[k]} set={x => set(c => { c.additionalRows[r][k] = x; })} /></td>)}</tr>)}
+        {['row1'].map(r => <tr key={r}>{keys.map(k => <td key={k} className={cell}><Inp ro={readOnly} v={value.additionalRows?.[r]?.[k]} set={x => set(c => { c.additionalRows[r][k] = x; })} /></td>)}</tr>)}
       </tbody>
     </table></div>
   );
